@@ -282,7 +282,7 @@ def lower(pen, s):
         pen.line([(966 + 38 * i, 950 - 166 * RW_HIGH / RW_LIMIT), (998 + 38 * i, 950 - 166 * RW_HIGH / RW_LIMIT)],
                  "red", 0.6, 1.4)
     dial(pen, 1168, 846, 44, s.h_tot / H_CAP, "MOMENTUM", f"{s.h_tot:4.2f}", "red" if s.rw_hi else "green")
-    pulses = int(240 * step(0.56, 0.71, u))
+    pulses = int(240 * step(0.56, 0.71, u)) if u >= 0.10 else 240     # held until the next slew
     vals = [("SLEW", f"{float(np.abs(q.rate).max()):5.3f}"),
             ("TGT", f"{np.degrees(np.arccos(np.clip(np.dot(rotate([1, 0, 0], *q.att), rotate([1, 0, 0], *(HOME + SLEW))), -1, 1))):5.2f}"),
             ("PULSES", f"{pulses:5d}"), ("PROP", f"{0.62 * pulses / 240:5.2f} KG")]

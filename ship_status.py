@@ -4,6 +4,7 @@
 # amber scan plane sweeping along the hull and callouts for six devices.
 # Sidebar: ship telemetry. Lower panels: device table, event log, instruments.
 # Story: coolant loop B pressure drop -> flow rerouted -> recovery.
+# All labels and values are original; the clock and counters repeat cleanly at the loop point.
 #
 #   python ship_status.py --at 4       -> preview.png
 #   python ship_status.py              -> ship_status.mp4
@@ -87,39 +88,36 @@ def draw_ship(pen, u):
 def draw_frame(pen, u):
     scanning = frac(2 * u) < 0.94
     layout(pen, u, "DEVICE  STATUS", "DIAGNOSTIC SCAN", "active" if scanning else "normal",
-           f"SYSTEM :A: {4.12 + 0.01 * int(u * 10):05.2f}   PASS :{1 if u < 0.5 else 2}:", crosses=False)
+           f"SYSTEM :A: 04.12   PASS :{1 if u < 0.5 else 2}:", crosses=False)
     for x, y in ((120, 200), (1320, 200), (120, 580), (1320, 580)):
         pen.cross(x, y, 30, "blue", 0.55)
 
-    secs = 19 * 3600 + 18 * 60 + 23 + int(u * SECONDS)
-    clock_box(pen, "TIME FROM", "SLEEP CYCLE",
-              f"{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}:{int(u * 300) % 30:02d}")
+    clock_box(pen, "WATCH CREW", "AWAKE FOR", since_revival(u))
 
     q = np.floor(u * 20) / 20
     wq = TAU * q
     bad = fault_on(u)
-    field(pen, u, 168, "REACTOR OUTPUT", [f"{78.26 + 1.4 * sin(wq):5.2f} PCT"])
+    field(pen, u, 168, "REACTOR OUTPUT", [f"{72.40 + 0.6 * sin(wq):5.2f} PCT"])        # matches power.py
     field(pen, u, 252, "HULL TEMP", [f"{-112.4 + 3 * sin(2 * wq):6.1f} C"])
     field(pen, u, 336, "CABIN PRESSURE", [f"{1.012 + 0.004 * sin(3 * wq):5.3f} BAR"])
-    field(pen, u, 420, "HEADING", [f"N .{36 + int(2 * sin(wq)):02d}", f"E .{18 + int(2 * cos(wq)):02d}"])
+    field(pen, u, 420, "HEADING", [f"{42.0 + 1.5 * sin(wq):05.1f} DEG"])             # matches navigation.py
     # red/blue alternation while the fault is active (as in the original version)
     field(pen, u, 504, "COOLANT PRESS", [f"{(0.62 + 0.22 * step(0.45, 0.68, u)) if bad else 0.96:4.2f} BAR"],
           bad and blink(u))
     field(pen, u, 588, "GRAVITY", [f"{0.98 + 0.01 * sin(wq):4.2f} G"])
-    pen.rect(1430, 690, 1640, 722, "blue", 1.0, 2)
-    pen.text(1440, 706, "SYSTEM # 4", "blue", 19, 1.0, kind="mono", anchor="lm")
-    pen.text(1430, 760, "AUTODECOUNT", "blue", 18)
-    pen.rect(1430, 786, 1680, 818, "blue", 1.0, 2)
-    pen.text(1555, 802, f"{3434.94 - 61.7 * u:8.2f}", "blue", 20, 1.0, kind="mono", anchor="mm")
+    field(pen, u, 672, "SCAN PROFILE", ["B", "FULL HULL"])
+    field(pen, u, 756, "NEXT PASS IN", [f"{5.0 * (1 - frac(2 * u)):3.1f} S"])          # two passes per loop
 
     for i, (lab, ph) in enumerate((("O2", 0.1), ("N2", 1.7), ("H2", 3.1), ("CO2", 4.4))):
         block_gauge(pen, 860 + 40 * i, lab, 0.55 + 0.35 * (0.5 + 0.5 * sin((i % 3 + 1) * wq + ph)))
 
 
 # ---------------------------------------------------------------- lower panels
-TABLE = [("REACTOR CORE", 522, .7662, 806.8), ("COOLANT LOOP B", 410, .8947, -226.1),
-         ("O2 SCRUBBER", 36, .3273, 32.9), ("NITROGEN TANK", 1027, .9600, -195.8),
-         ("HYDROGEN FEED", 470, .4213, -252.7), ("AUX GENERATOR", 96, .6120, 141.5)]
+# device, pressure (kPa), capacity (fraction), temperature (C) - consistent with the other panels:
+# coolant loop B 96 kPa = the 0.96 bar in the sidebar, O2 cartridge 61 %, N2 83 % as in life support
+TABLE = [("REACTOR CORE", 15500, .7240, 631.8), ("COOLANT LOOP B", 96, .9100, 41.5),
+         ("O2 SCRUBBER", 101, .6100, 24.5), ("NITROGEN TANK", 18400, .8300, -41.2),
+         ("HYDROGEN FEED", 320, .4400, -252.7), ("AUX GENERATOR", 101, .1500, 38.4)]
 TPH = rng.uniform(0, TAU, (len(TABLE), 3))
 
 LOG = [
@@ -145,14 +143,14 @@ def draw_lower(pen, u):
     for i, (name, p, cap, temp) in enumerate(TABLE):
         a, b, c = TPH[i]
         bad = i == 1 and fault_on(u)
-        pr = p * (1 - 0.35 * bad * step(0.3, 0.36, u) * (1 - step(0.45, 0.68, u))) + 4 * sin(wq + a)
+        pr = p * (1 - 0.35 * bad * step(0.3, 0.36, u) * (1 - step(0.45, 0.68, u))) + 0.004 * p * sin(wq + a)
         if bad:
             st = ("CHECK" if blink(u) else "", "red", 1.0)
         else:
             st = ("STANDBY" if i == 5 else "NOMINAL", "amber", 0.9)
         rows.append([name, (f"{pr:6.0f}", "red" if bad else "amber", 1.0),
                      f"{cap + 0.004 * sin(2 * wq + b):.4f}", f"{temp + 0.6 * sin(wq + c):+7.1f}", st])
-    table(pen, (56, 330, 470, 610, 790), ("DEVICE", "PRESSURE", "CAPACITY", "TEMPERATURE", "STATUS"), rows)
+    table(pen, (56, 330, 470, 610, 790), ("DEVICE", "PRESS KPA", "CAPACITY", "TEMP C", "STATUS"), rows)
     log(pen, u, LOG)
     bits(pen, u)
 
@@ -185,9 +183,8 @@ def draw_lower(pen, u):
     pen.line([(ex, ey - 12), (ex, ey + 12)], "green", 1, 2)
     pen.line([(ex + 70, ey + 112), (ex + 120, ey + 112), (ex + 120, ey + 60)], "green", 0.8, 2)
 
-    vals = [("L.A.V.", f"{56998 + int(40 * sin(wq)):5d}"), ("SED RATE", f"{6.8 + 0.2 * sin(2 * wq):.1f}"),
-            ("SECT.", "77 A"), ("FFS-N", f"{1233 + int(6 * sin(wq)):4d}"),
-            ("CO 2", "GOOD"), ("INSERT", "NO")]
+    vals = [("SECTOR", "14-B"), ("STAR FIX", "3 / 3"), ("DRIFT", f"{0.12 + 0.02 * sin(wq):4.2f} DEG"),
+            ("RAD DOSE", f"{0.8 + 0.1 * sin(2 * wq):3.1f} MSV"), ("CO2", "NOMINAL"), ("LOCKOUT", "OFF")]
     for i, (k_, v) in enumerate(vals):
         pen.text(1300, 776 + 24 * i, f"{k_}:", "green", 16, 0.95, kind="mono", anchor="ra")
         pen.text(1312, 776 + 24 * i, v, "green", 16, 1.0, kind="mono")

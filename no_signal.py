@@ -42,17 +42,17 @@ def draw(u):
     # retry cycle: each attempt waits, then times out
     k = int(u * ATTEMPTS)
     p = frac(u * ATTEMPTS)
-    attempt = 3 + k                                # counter keeps rising, wraps at the loop
+    attempt = f"{k + 1}/{ATTEMPTS}"                # a cycle of 5 retries, then the next cycle
     if p < 0.8:
         dots = "." * (1 + int(p / 0.8 * 3))
         pen.text(bx0 + 40, CY + 50, f"RETRYING LINK{dots}", "green", 20, 0.95, kind="mono", anchor="lm")
-        pen.text(bx1 - 40, CY + 50, f"ATTEMPT {attempt:02d}", "green", 20, 0.95, kind="mono", anchor="rm")
+        pen.text(bx1 - 40, CY + 50, f"ATTEMPT {attempt}", "green", 20, 0.95, kind="mono", anchor="rm")
         x1 = bx0 + 40 + (bx1 - bx0 - 80) * p / 0.8
         pen.line([(bx0 + 40, CY + 92), (bx1 - 40, CY + 92)], "green", 0.3, 2.0)
         pen.line([(bx0 + 40, CY + 92), (x1, CY + 92)], "green", 0.95, 4.0)
     else:
         pen.text(bx0 + 40, CY + 50, "NO RESPONSE : TIMEOUT", "red", 20, 0.9, kind="mono", anchor="lm")
-        pen.text(bx1 - 40, CY + 50, f"ATTEMPT {attempt:02d}", "green", 20, 0.95, kind="mono", anchor="rm")
+        pen.text(bx1 - 40, CY + 50, f"ATTEMPT {attempt}", "green", 20, 0.95, kind="mono", anchor="rm")
         pen.line([(bx0 + 40, CY + 92), (bx1 - 40, CY + 92)], "red", 0.5, 2.0)
 
     # blinking cursor in the corner

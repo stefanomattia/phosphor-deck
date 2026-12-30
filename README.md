@@ -16,6 +16,8 @@ Everything is drawn from code, with no image assets. Wireframes, text and gauges
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Making a long video](#making-a-long-video)
+- [Mission day and ship time](#mission-day-and-ship-time)
+- [Checking the loops](#checking-the-loops)
 - [How it works](#how-it-works)
 - [Writing your own panel](#writing-your-own-panel)
 - [Project layout](#project-layout)
@@ -38,7 +40,7 @@ Everything is drawn from code, with no image assets. Wireframes, text and gauges
 | `collision.py` | Collision avoidance | New debris contact on a collision course; avoidance burn moves the miss distance out of the keep-out zone |
 | `crew_status.py` | Crew status | Hypersleep bay; one sleeper develops an irregular heartbeat, the pod stabilises it |
 
-The panels share one story world: three crew members are awake on watch and four are in hypersleep, and both the life support and crew status panels show this.
+The panels share one story world, defined once in `WORLD` at the top of `crtlib.py`: the ship's name, the mission day and ship time, and the crew of seven, of whom three are awake on watch and four are in hypersleep. Every panel that shows one of these reads it from there.
 
 <p>
 <img src="docs/images/ship_status.jpg" width="49%" alt="Device status">
@@ -125,6 +127,8 @@ Every script accepts the same options:
 | `--fps N` | Frame rate (default 30) |
 | `--frames A:B` | Render only frames `A` to `B`, e.g. to split a long render |
 | `--preset NAME` | x264 preset; `ultrafast` encodes faster but makes bigger files |
+| `--day N` | Mission day shown on the panels (default 211) |
+| `--time HH:MM` | Ship time shown on the panels (default 14:27) |
 
 A script refuses to overwrite an existing video. Delete the file or pass another `--out` name.
 
@@ -163,10 +167,34 @@ python make_timeline.py --minutes 12 --name teaser   # custom file names
 
 To change the order of the panels, their share of screen time or the NO SIGNAL interruptions, edit the `PLAN` list at the top of `make_timeline.py`.
 
+## Mission day and ship time
+
+The clocks on the panels show hours and minutes with a blinking colon. Minutes don't advance within a 10-second loop, so a clip can repeat for as long as you like without its clock jumping back.
+
+To show a later time in a later part of a long video, render a second copy of a clip with `--day` and `--time`:
+
+```
+python navigation.py --time 15:10 --out navigation_1510.mp4
+python crew_status.py --day 212 --time 06:45 --out crew_status_d212.mp4
+```
+
+Everything that depends on the clock follows: mission elapsed time, how long the watch crew has been awake, system uptime and the date of the next revival. To change the defaults, the ship's name or the crew, edit `WORLD` at the top of `crtlib.py`.
+
+## Checking the loops
+
+`check_seams.py` makes sure no readout jumps at the loop point. It reads every number each panel draws in each frame and compares the change across the loop point with the largest change the same readout makes anywhere inside the loop:
+
+```
+python check_seams.py                 # all panels, about a minute each
+python check_seams.py thermal comms   # only these
+```
+
+Each panel prints `OK` or `FAIL`, with the readouts that jump. Run it after changing a panel. Story events that restart with the loop, like a sequence going from *DONE* back to *PENDING*, change text rather than numbers, so they are not reported.
+
 ## How it works
 
 - **Frames are pure functions of time.** Each panel has a `draw(u)` function, where `u` goes from 0 to 1 over the loop. Nothing is carried from one frame to the next, so any frame can be rendered on its own.
-- **Seamless loops.** All motion uses whole numbers of cycles per loop. Moving flow lines (`flow_phase`) are corrected so the dashes line up at the loop point.
+- **Seamless loops.** All motion uses whole numbers of cycles per loop. Moving flow lines (`flow_phase`) are corrected so the dashes line up at the loop point. Clocks show hours and minutes only, and counters reset at the start of their next event rather than at the loop point. `check_seams.py` tests this.
 - **Four phosphor layers.** Drawing happens in four greyscale layers (blue, green, amber, red) at twice the final resolution, then the layers are mixed into colour.
 - **CRT pipeline (`crtlib.CRT`).** Phosphor afterglow carried from frame to frame, two-scale bloom, scanlines, a rolling refresh bar, flicker, grain, curved glass, vignette and a faint glass reflection. Because the afterglow depends on earlier frames, every render first warms up with six frames from before its start.
 - **Output.** Frames are piped as raw RGB into ffmpeg and encoded as H.264 (`yuv420p`, CRF 17).
@@ -200,6 +228,7 @@ Useful building blocks in `crtlib.py`:
 - **Layout:** `layout`, `clock_box`, `field`, `block_gauge`, `table`, `log`, `bits`
 - **Instruments:** `strip`, `dial`, `vbar`, `hbar`
 - **Flow and 3D:** `dashes`, `flow_phase`, `proj`, `wire`, `rotate`, `draw_edges`, `ship_model`
+- **Story world:** `WORLD`, `ship_time`, `mission_elapsed`, `since_revival`
 - **Helpers:** `step`, `smooth`, `frac`, `blink`
 
 The existing panels show how to use each of them.
@@ -225,9 +254,11 @@ phosphor-deck/
 ├── no_signal.py          |
 ├── power_off.py         /
 ├── make_timeline.py     plans a video of any length
+├── check_seams.py       checks that no readout jumps at the loop point
 ├── docs/images/         screenshots used in this README
 ├── requirements.txt
 ├── CHANGELOG.md
+├── ROADMAP.md
 └── LICENSE
 ```
 

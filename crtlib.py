@@ -2,9 +2,10 @@
 #
 # Every panel script (propulsion.py, power.py, ...) imports this module and only
 # defines its own draw(u) function, where u runs 0 -> 1 over one loop.
-# This module provides: the layered vector pen, layout furniture (frame, title,
-# status box, sidebar fields, tables, log, gauges, strip charts), flow dashes,
-# simple 3D projection, the CRT pipeline and the command-line renderer.
+# This module provides: the shared story world (WORLD and its clocks), the layered
+# vector pen, layout furniture (frame, title, status box, sidebar fields, tables,
+# log, gauges, strip charts), flow dashes, simple 3D projection, the CRT pipeline
+# and the command-line renderer.
 
 import argparse
 import subprocess
@@ -33,6 +34,67 @@ FONT_FILES = {
              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"],
 }
 FONT_PATH, _fonts = {}, {}
+
+# ---------------------------------------------------------------- shared story world
+# One place for the facts that several panels show. Change them here, or per render
+# with --day and --time (e.g. to render a later segment of a long video).
+WORLD = {
+    "ship": "MV KESTREL",
+    "day": 211,                                  # mission day (days since departure)
+    "time": "14:27",                             # ship time, HH:MM
+    "revived": (210, "19:09"),                   # day and time the watch crew left hypersleep
+    "crew": [                                    # pod number = position in this list + 1
+        ("HALVORSEN", "CAPTAIN"), ("OKAFOR", "EXEC OFFICER"), ("MARCHETTI", "NAVIGATOR"),
+        ("LINDQVIST", "ENGINEER"), ("DUVAL", "MEDICAL"), ("NAKAMURA", "SCIENCE"), ("REYES", "ENGINEER"),
+    ],
+    "awake": (0, 1, 3),                          # crew on watch (indices into "crew")
+    "revival": (2, 3),                           # next revival: crew index, days from now
+}
+
+_wp = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+_wp.add_argument("--day", type=int)
+_wp.add_argument("--time")
+_wo, _ = _wp.parse_known_args()
+if _wo.day is not None:
+    if _wo.day < WORLD["revived"][0] + 1:
+        raise SystemExit(f"--day must be at least {WORLD['revived'][0] + 1} (the watch crew was revived on day "
+                         f"{WORLD['revived'][0]})")
+    WORLD["day"] = _wo.day
+if _wo.time is not None:
+    _hm = _wo.time.split(":")
+    if len(_hm) != 2 or not all(v.isdigit() for v in _hm) or int(_hm[0]) > 23 or int(_hm[1]) > 59:
+        raise SystemExit("--time must look like 14:27 (HH:MM)")
+    WORLD["time"] = f"{int(_hm[0]):02d}:{int(_hm[1]):02d}"
+
+
+def _minutes(day, hhmm):
+    h, m = (int(v) for v in hhmm.split(":"))
+    return day * 1440 + h * 60 + m
+
+
+def colon(u, seconds=10):
+    """Clock separator that blinks once per second (a whole number of times per loop)."""
+    return ":" if (u * round(seconds)) % 1.0 < 0.5 else " "
+
+
+def ship_time(u, seconds=10):
+    """Ship time HH:MM with a blinking colon. Minutes don't advance within a loop, so the
+    clock never jumps at the loop point; render later segments with --time."""
+    return WORLD["time"].replace(":", colon(u, seconds))
+
+
+def mission_elapsed(u, seconds=10, day_digits=3):
+    """Time since departure as DDD:HH:MM with blinking colons."""
+    t = _minutes(WORLD["day"], WORLD["time"])
+    c = colon(u, seconds)
+    return f"{t // 1440:0{day_digits}d}{c}{t % 1440 // 60:02d}{c}{t % 60:02d}"
+
+
+def since_revival(u, seconds=10):
+    """Time the watch crew has been awake, HH:MM with a blinking colon."""
+    t = _minutes(WORLD["day"], WORLD["time"]) - _minutes(*WORLD["revived"])
+    return f"{t // 60:02d}{colon(u, seconds)}{t % 60:02d}"
+
 
 
 def find_fonts():
@@ -214,7 +276,7 @@ def log(pen, u, lines, x0=56, y0=860):
         pen.rect(cx, y0 + 78, cx + 10, y0 + 98, "amber", 1.0, fill=True)
 
 
-BITS = "".join(np.random.default_rng(5).choice(["0", "1"], 400))
+BITS = "".join(np.random.default_rng(5).choice(["0", "1"], 200)) * 2   # period 200: the scroll wraps seamlessly
 
 
 def bits(pen, u):
@@ -552,6 +614,8 @@ def run(draw, name, seconds, loop=True):
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--frames", help="render only frames A:B (e.g. 0:150) to a separate file")
     ap.add_argument("--preset", default="veryfast", help="x264 preset (ultrafast = quicker, bigger file)")
+    ap.add_argument("--day", type=int, help=f"mission day shown on the panels (default {WORLD['day']})")
+    ap.add_argument("--time", help=f"ship time HH:MM shown on the panels (default {WORLD['time']})")
     args, _ = ap.parse_known_args()                  # scripts may add their own options
     find_fonts()
     crt, fps, pre = CRT(draw, seconds), args.fps, 6

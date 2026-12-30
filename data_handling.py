@@ -295,9 +295,7 @@ def draw_map(pen, s):
 def sidebar(pen, s):
     u = s.u
     q = St(np.floor(u * 20) / 20)
-    secs = 211 * 86400 + 14 * 3600 + 27 * 60 + 3 + int(u * SECONDS)
-    clock_box(pen, "SYSTEM UPTIME", "", f"{secs // 86400:04d}:{secs % 86400 // 3600:02d}:"
-                                        f"{secs % 3600 // 60:02d}:{secs % 60:02d}")
+    clock_box(pen, "SYSTEM UPTIME", "", mission_elapsed(u, day_digits=4))
     field(pen, u, 156, "PROCESSOR LOAD  A / B / C / D", [f"{v:2.0f}%" for v in q.cpu])
     used = 168 + (40 if 0.36 <= u < 0.86 else 0)
     field(pen, u, 236, "MEMORY  USED / FREE", [f"{used:3d} KW", f"{256 - used:3d} KW"])

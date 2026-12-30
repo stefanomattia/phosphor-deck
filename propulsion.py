@@ -210,7 +210,8 @@ def callouts(pen, s):
 def sidebar(pen, s):
     q = St(np.floor(s.u * 20) / 20)              # stepped readouts
     t = (s.u - T_IGN) * SECONDS
-    clock_box(pen, "SEQUENCE TIME", "FROM IGNITION", f"T{'+' if t >= 0 else '-'}{abs(t):05.2f}")
+    clock = "T --.--" if s.u >= 0.90 else f"T{'+' if t >= 0 else '-'}{abs(t):05.2f}"   # blank once safed
+    clock_box(pen, "SEQUENCE TIME", "FROM IGNITION", clock)
     firing = q.thr > 0.05
     field(pen, s.u, 156, "CHAMBER PRESSURE", [f"{q.pc:5.1f} BAR"])
     field(pen, s.u, 236, "THRUST", [f"{q.thrust:6.0f} KN", f"{q.thr * 100:3.0f} PCT"])

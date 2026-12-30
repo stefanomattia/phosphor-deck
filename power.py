@@ -201,7 +201,7 @@ def draw_grid(pen, s):
 # ---------------------------------------------------------------- sidebar
 def sidebar(pen, s):
     q = St(np.floor(s.u * 20) / 20)
-    clock_box(pen, "GRID MONITOR", "CYCLE TIME", f"{s.u * SECONDS:05.2f} S")
+    clock_box(pen, "GRID MONITOR", "SHIP TIME", f"D{WORLD['day']} {ship_time(s.u)}")
     field(pen, s.u, 156, "REACTOR OUTPUT", [f"{3.2 * q.react:4.2f} MW", f"{q.react * 100:3.0f} PCT"])
     field(pen, s.u, 236, "CORE TEMP  /  ROD INSERTION", [f"{q.core_t:4.0f} K", f"{q.ins * 100:3.0f} PCT"])
     field(pen, s.u, 316, "BUS A", [f"{q.v_a:5.1f} V", f"{q.load_a * 1000 / max(q.v_a, 1):5.0f} A"],

@@ -5,8 +5,8 @@
 # moving airflow, and the two CO2 scrubber beds in the ECLSS bay.
 # Sidebar: cabin atmosphere, scrubber state, O2 generation, consumables.
 # Lower panels: room table, event log, mess CO2 chart, fan / O2 generator dials.
-# Crew: watch crew of 3 awake (HALVORSEN, OKAFOR, LINDQVIST); the other 4 are in
-#        hypersleep in the CRYO room (see crew_status.py).
+# Crew: the watch crew from WORLD["awake"] in crtlib.py (by default HALVORSEN, OKAFOR,
+#        LINDQVIST); the others are in hypersleep in the CRYO room (see crew_status.py).
 # Story: watch crew meets in the mess -> CO2 rises -> scrubber bed A saturates ->
 #        swap to bed B, bed A regenerates (vented to space) -> CO2 recovers ->
 #        crew disperses -> bed A back online.
@@ -34,16 +34,18 @@ ROOMS = [
     ("STORES", -5.0, -2.6, -3.0, -0.5),
     ("AIRLOCK", -6.6, -1.0, -5.0, 1.0),
 ]
-CREW = [  # watch crew: home room index, offset in home room, offset in mess
-    (0, (-0.4, 0.5), (-0.7, -0.3)),            # HALVORSEN, captain - bridge
-    (0, (0.5, -0.6), (0.6, 0.4)),              # OKAFOR, exec officer - bridge
-    (4, (0.2, -0.3), (0.1, -0.5)),             # LINDQVIST, engineer - ECLSS bay
-]
+# watch crew from the shared WORLD: each one starts in the room that fits their role
+HOME_ROOM = {"CAPTAIN": 0, "EXEC OFFICER": 0, "NAVIGATOR": 0, "ENGINEER": 4, "MEDICAL": 5, "SCIENCE": 3}
+HOME_OFF = [(-0.4, 0.5), (0.5, -0.6), (0.2, -0.3), (0.9, -0.3), (0.0, 0.0), (0.8, 0.3), (-0.8, 0.2)]
+MESS_OFF = [(-0.7, -0.3), (0.6, 0.4), (0.1, -0.5), (1.3, -0.2), (-1.3, 0.5), (0.3, 0.6), (-0.2, 0.6)]
+WATCH = [WORLD["crew"][i] for i in WORLD["awake"]]
+CREW = [(HOME_ROOM.get(role, 3), HOME_OFF[k % 7], MESS_OFF[k % 7]) for k, (name, role) in enumerate(WATCH)]
+N_AWAKE, N_ASLEEP = len(WATCH), len(WORLD["crew"]) - len(WATCH)
 BED = {"A": (-4.4, 2.0), "B": (-3.6, 2.0)}
 
 LOG = [
     ("CABIN ATMOSPHERE NOMINAL : CO2 0.38 PCT", "amber"),
-    ("WATCH CREW IN MESS : OCCUPANCY 3", "amber"),
+    (f"WATCH CREW IN MESS : OCCUPANCY {N_AWAKE}", "amber"),
     ("MESS CO2 0.72 PCT : FANS TO HIGH", "amber"),
     ("SCRUBBER BED A EFFICIENCY 44 PCT", "red"),
     ("CO2 HIGH : MESS 0.95 PCT", "red"),
@@ -139,7 +141,7 @@ def draw_view(pen, s):
             pen.text(vx, vy, f"CO2 {s.co2[i]:4.2f}", c, 11, 0.8 * lvl, kind="mono", anchor="mm")
             if name == "CRYO":
                 (kx, ky), = to2d([((x0 + x1) / 2, 0, (z0 + z1) / 2 + 0.35)])
-                pen.text(kx, ky, "4 IN HYPERSLEEP", "blue", 11, 0.85 * lvl, kind="mono", anchor="mm")
+                pen.text(kx, ky, f"{N_ASLEEP} IN HYPERSLEEP", "blue", 11, 0.85 * lvl, kind="mono", anchor="mm")
     # doors (gaps marked on the corridor)
     for x in (-5.0, -4.0, -1.5, 2.0, 4.0):
         for z in (-0.5, 0.5):
@@ -207,8 +209,7 @@ def draw_view(pen, s):
 def sidebar(pen, s):
     u = s.u
     q = St(np.floor(u * 20) / 20)
-    secs = 14 * 3600 + 27 * 60 + 3 + int(u * SECONDS)
-    clock_box(pen, "MISSION DAY 211", "SHIP TIME", f"{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}")
+    clock_box(pen, f"MISSION DAY {WORLD['day']}", "SHIP TIME", ship_time(u))
     field(pen, u, 156, "CABIN PRESSURE  /  TEMP", [f"{q.press:5.1f} KPA", f"{q.temp:4.1f} C"])
     field(pen, u, 236, "O2 PARTIAL PRESSURE", [f"{q.ppo2:4.1f} KPA"])
     field(pen, u, 316, "CO2  MAX ROOM", [f"{max(q.co2):4.2f} PCT", "MESS"], s.high)
@@ -278,7 +279,7 @@ def draw(u):
     else:
         status, mode = "ATMOSPHERE NOMINAL", "normal"
     layout(pen, u, "LIFE SUPPORT", status, mode,
-           f"ECLSS :1:   BED :{'A' if s.a_on else 'B'}:   CREW :3+4:", crosses=False)
+           f"ECLSS :1:   BED :{'A' if s.a_on else 'B'}:   CREW :{N_AWAKE}+{N_ASLEEP}:", crosses=False)
     sidebar(pen, s)
     lower(pen, s)
     return pen

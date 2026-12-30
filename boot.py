@@ -160,7 +160,8 @@ def draw(u):
         pen.rect(918, 40, 1880, 112, "blue", lvl, 2)
         state = "COLD START" if u < 0.25 else ("SELF TEST" if u < T_READY else "READY")
         pen.text(1399, 64, state, "blue", 22, lvl, anchor="mm")
-        pen.text(1399, 94, f"EXEC 4.12   CYCLE {int(u * 600):04d}", "blue", 15, 0.8 * lvl, kind="mono", anchor="mm")
+        pen.text(1399, 94, f"{WORLD['ship']}   EXEC 4.12   CYCLE {int(u * 600):04d}", "blue", 15, 0.8 * lvl,
+                 kind="mono", anchor="mm")
         if 0.11 <= u < 0.19 and blink(u, 8):
             pen.rect(X0, Y0, X0 + 12, Y0 + FS, "green", 1.0, fill=True)
         y = boot_text(pen, u)

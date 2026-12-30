@@ -180,11 +180,9 @@ def draw_frame(pen, st):
     else:
         status, mode = "AUTOPILOT  :  TRACK", "normal"
     layout(pen, u, "NAVIGATION", status, mode,
-           f"SYSTEM :N: {2.31 + 0.01 * int(u * 10):05.2f}   LEG :3:", crosses=False)
+           f"SYSTEM :N: 02.31   LEG :3:", crosses=False)
 
-    secs = 211 * 3600 + 42 * 60 + 7 + int(u * SECONDS)
-    clock_box(pen, "TIME FROM", "DEPARTURE",
-              f"{secs // 3600:03d}:{secs % 3600 // 60:02d}:{secs % 60:02d}:{int(u * 300) % 30:02d}")
+    clock_box(pen, "MISSION", "ELAPSED", mission_elapsed(u))
 
     q = np.floor(u * 20) / 20
     sq = State(q)                                   # stepped copy for readouts
@@ -294,11 +292,14 @@ def draw_lower(pen, st):
     rpm = 18000 + 14000 * st.burn + 300 * sin(5 * w)
     dial(pen, 1152, 848, 52, (rpm - 10000) / 30000, "TURBOPUMP", f"{rpm:5.0f} RPM")
 
-    fuel = 61.4 - 0.6 * st.prog
-    ox = 64.0 - 0.7 * st.prog
+    # Propellant can't refill at the loop point: whole-percent readouts absorb the small use of
+    # each burn, and the burn's delta-v is held until the next ignition instead of a running total.
+    fuel = round(61.3 - 0.6 * st.prog)
+    ox = round(64.3 - 0.6 * st.prog)
+    dv = 12.0 * st.prog if u >= 0.40 else 12.0
     bt = f"{(u - 0.42) / 0.18 * 18:4.1f} S" if 0.42 <= u <= 0.60 else "--.- S"
-    vals = [("FUEL", f"{fuel:4.1f} %"), ("OXIDISER", f"{ox:4.1f} %"), ("MIXTURE", f"{2.10 + 0.01 * sin(wq):4.2f}"),
-            ("ISP", f"{452 - 4 * st.burn:3.0f} S"), ("DELTA-V", f"{1840 - 12 * st.prog:4.0f}"), ("BURN T", bt)]
+    vals = [("FUEL", f"{fuel:3d} %"), ("OXIDISER", f"{ox:3d} %"), ("MIXTURE", f"{2.10 + 0.01 * sin(wq):4.2f}"),
+            ("ISP", f"{452 - 4 * st.burn:3.0f} S"), ("BURN DV", f"{dv:4.1f}"), ("BURN T", bt)]
     for i, (k_, v) in enumerate(vals):
         pen.text(1300, 770 + 24 * i, f"{k_}:", "green", 16, 0.95, kind="mono", anchor="ra")
         pen.text(1310, 770 + 24 * i, v, "green", 16, 1.0, kind="mono")

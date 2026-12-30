@@ -7,7 +7,8 @@
 # Sidebar: crew count, bay temperature, pod 5 heart rate, consumables, next revival,
 # core temperature of every pod. Lower panels: crew table, event log, pod 5 heart
 # rate chart, bay temperature / coolant dials, stabiliser and warming bars.
-# Crew: 4 in hypersleep, watch crew of 3 awake (pods 1, 2, 4 vacant) - matches life_support.py.
+# Crew: from WORLD in crtlib.py - by default 4 in hypersleep and a watch crew of 3 awake
+#       (pods 1, 2, 4 vacant), the same crew that life_support.py shows.
 # Story: pod 5 develops ectopic beats -> arrhythmia alarm, scan locks on pod 5 ->
 #        stabiliser injected and core warmed by 0.6 C -> rhythm regular again ->
 #        scan resumes.
@@ -21,14 +22,15 @@ from crtlib import *
 SECONDS = 10
 rng = np.random.default_rng(2140)
 
-CREW = [  # name, role
-    ("HALVORSEN", "CAPTAIN"), ("OKAFOR", "EXEC OFFICER"), ("MARCHETTI", "NAVIGATOR"),
-    ("LINDQVIST", "ENGINEER"), ("DUVAL", "MEDICAL"), ("NAKAMURA", "SCIENCE"), ("REYES", "ENGINEER"),
-]
-SICK = 4                                       # pod 5
-AWAKE = (0, 1, 3)                              # pods 1, 2, 4: watch crew, out of hypersleep
+CREW = WORLD["crew"]                           # name, role; pod number = index + 1
+SICK = 4                                       # pod 5: the arrhythmia story
+AWAKE = tuple(WORLD["awake"])                  # watch crew, out of hypersleep
 ASLEEP = [i for i in range(7) if i not in AWAKE]
-REVIVAL = 2                                    # pod 3 is next to be revived
+REVIVAL, REVIVAL_IN = WORLD["revival"]         # next to be revived, in how many days
+DAY = WORLD["day"]
+if len(CREW) != 7 or SICK in AWAKE or REVIVAL in AWAKE:
+    raise SystemExit("crew_status.py needs 7 crew, with pod 5 and the revival pod asleep - "
+                     "check WORLD['crew'], WORLD['awake'] and WORLD['revival'] in crtlib.py")
 R_POD, L_POD = 0.55, 2.9
 RC = 2.75                                      # distance of the pod centres from the core
 ANG = [TAU * i / 7 - pi / 2 for i in range(7)] # pods radiate from the central cryo core
@@ -47,15 +49,15 @@ RESP_PH = rng.uniform(0, 1, 7)
 CORE0 = 8.6 + rng.uniform(-0.15, 0.15, 7)
 
 LOG = [
-    ("HYPERSLEEP DAY 211 : 4 OF 4 STABLE", "amber"),
-    ("VITALS SCAN : PODS 3 5 6 7", "amber"),
+    (f"HYPERSLEEP DAY {DAY} : {len(ASLEEP)} OF {len(ASLEEP)} STABLE", "amber"),
+    ("VITALS SCAN : PODS " + " ".join(str(i + 1) for i in ASLEEP), "amber"),
     ("POD 5 : ECTOPIC BEATS DETECTED", "amber"),
     ("POD 5 ARRHYTHMIA : HR 31 IRREGULAR", "red"),
     ("STABILISER 2 ML : CORE WARMING +0.6 C", "amber"),
     ("POD 5 RHYTHM REGULAR : HR 18", "amber"),
     ("POD 5 CORE 9.2 C : RETURNING TO 8.6", "amber"),
     ("VITALS SCAN RESUMED", "amber"),
-    ("REVIVAL POD 3 SCHEDULED : DAY 214", "amber"),
+    (f"REVIVAL POD {REVIVAL + 1} SCHEDULED : DAY {DAY + REVIVAL_IN}", "amber"),
     ("CRYO BAY NOMINAL : +4.0 C", "amber"),
 ]
 
@@ -212,7 +214,8 @@ def draw_bay(pen, s):
         if i in AWAKE:
             pen.text(float(nx[0]), float(ny[0]) + 20, "ON WATCH", "blue", 10, 0.85, kind="mono", anchor="ma")
         if i == REVIVAL:
-            pen.text(float(nx[0]), float(ny[0]) + 20, "REVIVAL D214", "amber", 10, 0.85, kind="mono", anchor="ma")
+            pen.text(float(nx[0]), float(ny[0]) + 20, f"REVIVAL D{DAY + REVIVAL_IN}", "amber", 10, 0.85,
+                     kind="mono", anchor="ma")
 
     # scan ring sweeping along the scanned pod (one sweep per pod visit)
     i = s.scan
@@ -271,16 +274,15 @@ def draw_vitals(pen, s):
 def sidebar(pen, s):
     u = s.u
     q = St(np.floor(u * 20) / 20)
-    secs = 14 * 3600 + 27 * 60 + int(u * SECONDS)
-    clock_box(pen, "HYPERSLEEP", "MISSION DAY", f"D211 {secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}")
-    field(pen, u, 156, "CREW  ASLEEP / AWAKE", ["4", "3"])
+    clock_box(pen, "HYPERSLEEP", "MISSION DAY", f"D{DAY} {ship_time(u)}")
+    field(pen, u, 156, "CREW  ASLEEP / AWAKE", [str(len(ASLEEP)), str(len(AWAKE))])
     field(pen, u, 236, "CRYO BAY TEMPERATURE", [f"{q.bay:+4.1f} C"])
     field(pen, u, 316, "POD 5 HEART RATE", [f"{s.hr[SICK]:3.0f} BPM", "IRREG" if s.irregular else "REG"],
           s.alarm)
     field(pen, u, 396, "MEAN CORE TEMPERATURE", [f"{np.mean([q.core[i] for i in ASLEEP]):4.2f} C"])
     field(pen, u, 476, "COOLANT FLOW", [f"{q.flow:4.2f} L/MIN"])
     field(pen, u, 556, "SEDATIVE  /  STABILISER", ["98 %", "96 %"])
-    field(pen, u, 636, "NEXT REVIVAL", ["POD 3", "DAY 214"])
+    field(pen, u, 636, "NEXT REVIVAL", [f"POD {REVIVAL + 1}", f"DAY {DAY + REVIVAL_IN}"])
     pen.text(1430, 728, "POD CORE TEMPERATURES", "blue", 18)
     pen.line([(1430, 754), (1860, 754)], "blue", 0.5, 1.4)
     for i in range(7):
@@ -308,7 +310,7 @@ def lower(pen, s):
         elif i == SICK and s.stable:
             st = ("STABLE", "amber", 1.0)
         elif i == REVIVAL:
-            st = ("REVIVAL D214", "amber", 0.85)
+            st = (f"REVIVAL D{DAY + REVIVAL_IN}", "amber", 0.85)
         else:
             st = ("HYPERSLEEP", "amber", 0.85)
         hr_c = "red" if (i == SICK and s.irregular) else "amber"
@@ -345,8 +347,9 @@ def draw(u):
     elif s.stable:
         status, mode = "POD 5 RHYTHM STABLE", "normal"
     else:
-        status, mode = "4 PODS STABLE : 3 ON WATCH", "normal"
-    layout(pen, u, "CREW STATUS", status, mode, "CRYO :1:   ASLEEP :4/7:   DAY :211:", crosses=False)
+        status, mode = f"{len(ASLEEP)} PODS STABLE : {len(AWAKE)} ON WATCH", "normal"
+    layout(pen, u, "CREW STATUS", status, mode, f"CRYO :1:   ASLEEP :{len(ASLEEP)}/7:   DAY :{DAY}:",
+           crosses=False)
     sidebar(pen, s)
     lower(pen, s)
     return pen

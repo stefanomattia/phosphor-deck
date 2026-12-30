@@ -106,6 +106,7 @@ class St:
         s.miss_km = float(np.linalg.norm(s.miss)) * UNIT_KM
         s.inside = s.miss_km < 0.5
         s.burn = burn_k(u)
+        s.dv = 8.2 * (s.burn if u >= 0.17 else 1.0)        # last burn shown until the next contact
         s.firing = 0.37 <= u < 0.43
         s.turn = float(step(0.30, 0.36, u) * step(0.52, 0.46, u))
         s.att = (BURN_YAW * s.turn, BURN_PITCH * s.turn, 0.0)
@@ -322,9 +323,10 @@ def sidebar(pen, s):
           s.det and s.inside)
     field(pen, u, 476, "COLLISION PROBABILITY", [pc_text(q.lpc)] if s.det else ["--"],
           s.det and s.inside)
-    dv = 8.2 * s.burn
-    field(pen, u, 556, "AVOIDANCE  DELTA-V", [f"{dv:3.1f} M/S" if u >= 0.37 else "--",
-                                            "FIRING" if s.firing else ("DONE" if u >= 0.43 else "ARMED" if u >= 0.33 else "SAFE")])
+    shown = u >= 0.37 or u < 0.17
+    field(pen, u, 556, "AVOIDANCE  DELTA-V", [f"{s.dv:3.1f} M/S" if shown else "--",
+                                            "FIRING" if s.firing else ("DONE" if (u >= 0.43 or u < 0.17)
+                                                                       else "ARMED" if u >= 0.33 else "SAFE")])
     field(pen, u, 636, "KEEP-OUT RADIUS", ["0.50 KM"])
     pen.text(1430, 740, "SENSORS", "blue", 18)
     pen.line([(1430, 766), (1860, 766)], "blue", 0.5, 1.4)
@@ -368,7 +370,7 @@ def lower(pen, s):
     dial(pen, 1035, 840, 50, 0.78 + 0.04 * sin(4 * s.w), "RADAR POWER", f"{78 + 4 * sin(4 * s.w):3.0f} PCT")
     trk = (0.35 + 0.6 * (1 - s.sig) / 0.6) if s.det else 0.0
     dial(pen, 1165, 840, 50, trk, "TRACK QUALITY", f"{trk * 100:3.0f} PCT")
-    vbar(pen, 1262, 780, 950, s.burn, "DELTA-V", f"{8.2 * s.burn:3.1f}", "amber" if s.firing else "green")
+    vbar(pen, 1262, 780, 950, s.dv / 8.2, "DELTA-V", f"{s.dv:3.1f}", "amber" if s.firing else "green")
     risk = max(0.0, (s.lpc + 7) / 5) if s.det else 0.0
     vbar(pen, 1332, 780, 950, risk, "RISK", f"{risk * 100:3.0f}", "red" if s.det and s.inside else "green")
     hbar(pen, 994, frac(4 * u), "SWEEP")

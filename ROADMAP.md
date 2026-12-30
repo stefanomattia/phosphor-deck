@@ -4,7 +4,7 @@ Planned improvements for Phosphor Deck, in the order they will be done. Each rel
 
 | Release | Theme | Main result | Size |
 |---|---|---|---|
-| 1.1.0 | Long-video polish | No visible jumps or borrowed labels in long edits | Small |
+| 1.1.0 | Long-video polish | No visible jumps or borrowed labels in long edits | Done |
 | 1.2.0 | Faster rendering | Renders use every CPU core; quick draft previews | Medium |
 | 1.3.0 | Variants and longer loops | Long videos stop repeating the same 10 s event | Large |
 | 1.4.0 | Sound | Every clip gets a matching, seamless audio track | Medium |
@@ -14,15 +14,15 @@ Sizes are rough: small is a session or two, large is several.
 
 ---
 
-## 1.1.0 - Long-video polish
+## 1.1.0 - Long-video polish (released)
 
 **Goal:** a looped clip should show nothing that betrays the loop.
 
-- [ ] **Clocks that wrap cleanly.** Sidebar clocks currently jump back 10 s at every loop (device status, navigation, life support, data handling, crew status). Replace them with readouts that repeat a whole number of times per loop, or freeze the slow digits.
+- [x] **Clocks that wrap cleanly.** Sidebar clocks currently jump back 10 s at every loop (device status, navigation, life support, data handling, crew status). Replace them with readouts that repeat a whole number of times per loop, or freeze the slow digits.
   *Done when:* the last frame and the first frame of every panel show the same clock values.
-- [ ] **Shared `WORLD` block in `crtlib.py`.** One place for mission day, ship time, ship name, crew list and which crew are awake. Panels read from it instead of hard-coding their own values.
+- [x] **Shared `WORLD` block in `crtlib.py`.** One place for mission day, ship time, ship name, crew list and which crew are awake. Panels read from it instead of hard-coding their own values.
   *Done when:* changing the mission day in `WORLD` changes it on every panel.
-- [ ] **Original labels in `ship_status.py`.** Replace *L.A.V.*, *SED RATE*, *SECT.*, *FFS-N*, *AUTODECOUNT* and *SYSTEM # 4*, which come from film screenshots.
+- [x] **Original labels in `ship_status.py`.** Replace *L.A.V.*, *SED RATE*, *SECT.*, *FFS-N*, *AUTODECOUNT* and *SYSTEM # 4*, which come from film screenshots.
 
 ## 1.2.0 - Faster rendering
 

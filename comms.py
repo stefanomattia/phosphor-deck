@@ -88,7 +88,7 @@ class St:
         s.retx = int(14 * step(0.53, 0.60, u)) if u < 0.94 else 0
         s.ack = step(0.74, 0.86, u) if u < 0.94 else 0.0
         s.decoded = 0.68 <= u < 0.94
-        s.doppler = -4120 + 380 * u + 25 * sin(s.w)
+        s.doppler = -3930 - 190 * cos(s.w) + 25 * sin(s.w)
         s.elev = 31 - 27 * step(0.80, 0.97, u) + 27 * step(0.97, 1.0, u)
 
 
@@ -224,7 +224,8 @@ def sidebar(pen, s):
     field(pen, u, 236, "EB/N0  /  BER", [f"{q.snr:4.1f} DB", f"{10 ** -(1 + 0.6 * q.snr):.0E}" if q.snr > 0.2 else "-----"],
           s.fade)
     field(pen, u, 316, "DOPPLER", [f"{q.doppler:+6.0f} HZ", f"{38 + 2 * sin(q.w):+3.0f} HZ/S"])
-    field(pen, u, 396, "RANGE  /  LIGHT TIME", [f"{0.612 + 0.001 * u:5.3f} AU", f"{(0.612 + 0.001 * u) * 499:5.1f} S"])
+    rng_au = 0.6125 + 0.0005 * sin(q.w)
+    field(pen, u, 396, "RANGE  /  LIGHT TIME", [f"{rng_au:5.3f} AU", f"{rng_au * 499:5.1f} S"])
     field(pen, u, 476, "DATA RATE", [f"{q.rate:5.3f} MBPS" if q.rate else "IDLE"])
     field(pen, u, 556, "HGA  AZ / EL", [f"{np.degrees(q.az):+06.2f}", f"{np.degrees(q.el):+06.2f}"])
     field(pen, u, 636, "FRAMES  RX / RETX", [f"{q.frames:4d}", f"{q.retx:3d}"])

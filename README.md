@@ -157,6 +157,20 @@ ffmpeg -f concat -safe 0 -i timeline_40min_concat.txt -c copy rough_cut_40min.mp
 
 The render script skips clips that already exist, so you can stop it and run it again later. If you stop it during a render, delete the half-written clip first: it's the last `render ...` line in `render.log`.
 
+### A 5-minute video
+
+The same steps with a 5-minute plan. It shows every panel at least once, for 20 to 30 seconds each, with two short NO SIGNAL dropouts, and needs 28 clips:
+
+```
+python make_timeline.py --minutes 5
+caffeinate -i bash render_05min.sh 2>&1 | tee render.log
+ffmpeg -f concat -safe 0 -i timeline_05min_concat.txt -c copy rough_cut_05min.mp4
+```
+
+That's about 4,600 frames, so the first render takes roughly 25 to 75 minutes. A 5-minute plan uses the same panel clips as the 40-minute one, so once one of them is rendered, the other only needs a few extra transitions.
+
+### Other lengths
+
 Other lengths work the same way. Clips are shared between plans, so a second plan only renders the few transitions it doesn't have yet.
 
 ```

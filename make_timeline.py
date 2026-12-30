@@ -4,10 +4,11 @@
 #   python make_timeline.py --minutes 5     -> 5 minute plan
 #   python make_timeline.py --minutes 12.5 --name short
 #   python make_timeline.py --minutes 5 --min-loops 1     (allow 10 s visits: more panels, faster pace)
+#   python make_timeline.py --minutes 5 --draft           (half-size clips for a quick rough cut)
 #
 # Writes three files (NN = minutes, or the --name you give):
 #   timeline_NNmin.csv          edit list: start, end, clip, repeats, duration, note
-#   render_NNmin.sh             renders every clip the plan needs (skips existing files)
+#   render_NNmin.sh             renders every clip the plan needs on all CPU cores (skips existing files)
 #   timeline_NNmin_concat.txt   ffmpeg concat list for a rough cut
 #
 # How the length is reached:
@@ -58,6 +59,9 @@ PLAN = [
 
 
 # ---------------------------------------------------------------- naming helpers
+DRAFT = False                 # set by --draft: half-size clips, names end in _draft
+
+
 def base(c):
     return c.split(":")[0]
 
@@ -66,14 +70,18 @@ def src(c):
     return c.split(":", 1)[1] if c.startswith("no_signal:") else None
 
 
-def fname(c):
+def stem(c):
     if c.startswith("no_signal:"):
-        return "no_signal_" + src(c).lower().replace(" ", "_") + ".mp4"
-    return c + ".mp4"
+        return "no_signal_" + src(c).lower().replace(" ", "_")
+    return c
+
+
+def fname(c):
+    return stem(c) + ("_draft" if DRAFT else "") + ".mp4"
 
 
 def sw_name(a, b):
-    return f"switch_{fname(a)[:-4]}__{fname(b)[:-4]}.mp4"
+    return f"switch_{stem(a)}__{stem(b)}{'_draft' if DRAFT else ''}.mp4"
 
 
 def fmt(t):
@@ -135,7 +143,7 @@ def build(target):
 # ---------------------------------------------------------------- outputs
 def write(segs, tag):
     last = segs[-1][0]
-    rows = [(0.0, "boot.mp4", 1, BOOT, "Cold start; cut straight to the first panel")]
+    rows = [(0.0, fname("boot"), 1, BOOT, "Cold start; cut straight to the first panel")]
     t, prev = BOOT, None
     for clip, k, note in segs:
         if prev is not None:
@@ -144,7 +152,7 @@ def write(segs, tag):
         rows.append((t, fname(clip), k, k * LOOP, note))
         t += k * LOOP
         prev = clip
-    rows.append((t, f"power_off_{last}.mp4", 1, POWER_OFF, "Display fades out"))
+    rows.append((t, fname(f"power_off_{last}"), 1, POWER_OFF, "Display fades out"))
     total = t + POWER_OFF
 
     with open(f"timeline_{tag}.csv", "w") as f:
@@ -155,10 +163,13 @@ def write(segs, tag):
         for s, c, k, d, note in rows:
             f.write(f"file '{c}'\n" * k)
 
+    opt = " --draft" if DRAFT else ""
     cmds = ["#!/bin/bash", f"# Renders every clip used in timeline_{tag}.csv. Run it from the folder with",
-            "# crtlib.py and the panel scripts. Existing files are skipped, so you can re-run it.", "set -e", "",
+            "# crtlib.py and the panel scripts. Existing files are skipped, so you can re-run it.",
+            "# Each clip uses all CPU cores (render_parallel.py); use fewer with e.g.: JOBS=4 bash " + f"render_{tag}.sh",
+            "set -e", "",
             'r() { out=$1; shift; [ -f "$out" ] && { echo "skip $out"; return; }; '
-            'echo "render $out"; python "$@" --out "$out"; }', ""]
+            'echo "render $out"; python render_parallel.py "$@" ${JOBS:+--jobs $JOBS} --out "$out"; }', ""]
     seen = set()
 
     def add(out, cmd):
@@ -166,16 +177,16 @@ def write(segs, tag):
             seen.add(out)
             cmds.append(f"r {out} {cmd}")
 
-    add("boot.mp4", "boot.py")
+    add(fname("boot"), "boot.py" + opt)
     for clip, k, note in segs:
         if src(clip):
-            add(fname(clip), f'no_signal.py --source "{src(clip)}"')
+            add(fname(clip), f'no_signal.py --source "{src(clip)}"' + opt)
         else:
-            add(fname(clip), f"{clip}.py")
+            add(fname(clip), f"{clip}.py" + opt)
     for a, b in zip([s[0] for s in segs[:-1]], [s[0] for s in segs[1:]]):
         extra = f' --source "{src(a) or src(b)}"' if (src(a) or src(b)) else ""
-        add(sw_name(a, b), f"channel_switch.py --from {base(a)} --to {base(b)}{extra}")
-    add(f"power_off_{last}.mp4", f"power_off.py --from {last}")
+        add(sw_name(a, b), f"channel_switch.py --from {base(a)} --to {base(b)}{extra}" + opt)
+    add(fname(f"power_off_{last}"), f"power_off.py --from {last}" + opt)
     cmds += ["", "echo done", "# Rough cut of the whole timeline:",
              f"# ffmpeg -f concat -safe 0 -i timeline_{tag}_concat.txt -c copy rough_cut_{tag}.mp4"]
     with open(f"render_{tag}.sh", "w") as f:
@@ -188,10 +199,14 @@ if __name__ == "__main__":
     ap.add_argument("--minutes", type=float, default=40.0, help="target length in minutes (default 40)")
     ap.add_argument("--name", help="tag for the output files (default: e.g. 05min)")
     ap.add_argument("--min-loops", type=int, default=2, help="minimum 10 s loops per panel visit (default 2)")
+    ap.add_argument("--draft", action="store_true", help="half-size clips (names end in _draft) for a quick rough cut")
     a = ap.parse_args()
     MIN_LOOPS = max(1, a.min_loops)
+    DRAFT = a.draft
     target = max(a.minutes, 0.1) * 60
     tag = a.name or (f"{a.minutes:g}min" if a.minutes >= 10 else f"0{a.minutes:g}min")
+    if DRAFT:
+        tag += "_draft"
     segs = build(target)
     rows, total, nclips = write(segs, tag)
     print(f"target {fmt(target)}  ->  plan {fmt(total)}   segments {len(segs)}   "

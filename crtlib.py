@@ -8,6 +8,7 @@
 # and the command-line renderer.
 
 import argparse
+import os
 import subprocess
 from pathlib import Path
 
@@ -484,6 +485,23 @@ def draw_edges(pen, V, E, cam, c="green", base=0.75, fade=0.09, w=2.0, color_fn=
     return sx, sy, sz
 
 
+# ---------------------------------------------------------------- output size and threads
+# Drawing always uses the 1920 x 1080 coordinate space (W, H). The rendered output is
+# OW x OH: full size normally, half size with --draft (layers drawn at 1x instead of 2x).
+OW, OH = W, H
+WARMUP = 12                              # frames rendered before the first output frame (afterglow history)
+THREADS = os.environ.get("PHOSPHOR_THREADS")
+if THREADS:                              # set by render_parallel.py: one thread per worker process
+    cv2.setNumThreads(int(THREADS))
+
+
+def set_draft(on=True):
+    """Draft mode: 960 x 540 output for quick previews, roughly 3-4x faster to render."""
+    global SS, OW, OH
+    SS, OW, OH = (1, W // 2, H // 2) if on else (2, W, H)
+    _static.clear()
+
+
 # ---------------------------------------------------------------- tube effects (transitions)
 _static = []
 
@@ -493,117 +511,175 @@ def static_noise(n, amp=1.0):
     if not _static:
         g = np.random.default_rng(31)
         for _ in range(12):
-            a = g.random((H // 2, W // 4), dtype="f") ** 2.2
-            a *= (0.6 + 0.8 * g.random((H // 2, 1), dtype="f"))
+            a = g.random((OH // 2, OW // 4), dtype="f") ** 2.2
+            a *= (0.6 + 0.8 * g.random((OH // 2, 1), dtype="f"))
             _static.append(a)
-    a = cv2.resize(_static[n % len(_static)], (W, H), interpolation=cv2.INTER_NEAREST)
-    a = np.roll(a, (n * 197) % W, axis=1)
+    a = cv2.resize(_static[n % len(_static)], (OW, OH), interpolation=cv2.INTER_NEAREST)
+    a = np.roll(a, (n * 197) % OW, axis=1)
     return a[..., None] * (np.array((0.85, 0.92, 1.0), "f") * 1.4 * amp)
 
 
 def tear(n, amp):
-    """Per-line horizontal offsets (px) for sync tearing; amp ~ 0..60."""
+    """Per-line horizontal offsets (output px) for sync tearing; amp ~ 0..60 (full-size px)."""
     if amp <= 0:
         return None
     g = np.random.default_rng(1000 + n)
-    rows = np.arange(H, dtype="f")
-    walk = cv2.GaussianBlur(g.normal(size=(H, 1)).astype("f"), (1, 0), 12)[:, 0] * 6
-    band = np.zeros(H, "f")
+    sc = OH / H                                      # 1.0 at full size: every "* sc" is then exact
+    rows = np.arange(OH, dtype="f")
+    walk = cv2.GaussianBlur(g.normal(size=(OH, 1)).astype("f"), (1, 0), 12 * sc)[:, 0] * 6
+    band = np.zeros(OH, "f")
     for _ in range(2):
-        c, h = g.uniform(0, H), g.uniform(10, 60)
+        c, h = g.uniform(0, OH), g.uniform(10, 60) * sc
         band += g.uniform(-3, 3) * np.exp(-((rows - c) / h) ** 2)
-    return amp * (walk + band + 0.4 * np.sin(rows * 0.03 + n))
+    wave = np.sin(rows * 0.03 + n) if sc == 1 else np.sin(rows * (0.03 / sc) + n)
+    return amp * sc * (walk + band + 0.4 * wave)
 
 
 def pen_light(pen, gain=1.6):
-    """Convert a Pen to light (H x W x 3, 0..1+) - e.g. for on-screen displays passed as fx['osd']."""
-    lum = np.dstack([cv2.resize(np.asarray(pen.img[k]), (W, H), interpolation=cv2.INTER_AREA)
+    """Convert a Pen to light (OH x OW x 3, 0..1+) - e.g. for on-screen displays passed as fx['osd']."""
+    lum = np.dstack([cv2.resize(np.asarray(pen.img[k]), (OW, OH), interpolation=cv2.INTER_AREA)
                      for k in LAYERS]).reshape(-1, 4).astype("f")
     mix = np.array([COLORS[k] for k in LAYERS], "f") / (255 * 255)
-    out = (lum @ mix).reshape(H, W, 3)
+    out = (lum @ mix).reshape(OH, OW, 3)
     return out * gain
 
 
 # ---------------------------------------------------------------- CRT pipeline
 class CRT:
+    """Turns the four drawn layers into the final CRT image.
+
+    Every step is the same as in 1.1.0; the implementations are chosen for speed (OpenCV
+    lookups, work limited to the non-empty part of each layer and to the bright pixels),
+    and the output is pixel-identical."""
+
     def __init__(self, draw, seconds):
         self.draw, self.seconds = draw, seconds
-        y, x = np.indices((H, W)).astype("f")
-        nx, ny = (x - W / 2) / (W / 2), (y - H / 2) / (H / 2)
-        k = 0.045
+        ow, oh = self.ow, self.oh = OW, OH
+        k = self.k = ow / W                                   # output px per coordinate unit
+        y, x = np.indices((oh, ow)).astype("f")
+        nx, ny = (x - ow / 2) / (ow / 2), (y - oh / 2) / (oh / 2)
+        bend = 0.045
         r2 = nx * nx * 0.6 + ny * ny * 0.4
-        mx, my = nx * (1 + k * r2), ny * (1 + k * r2)
-        self.mapx = (W / 2 + mx * W / 2).astype("f")
-        self.mapy = (H / 2 + my * H / 2).astype("f")
+        mx, my = nx * (1 + bend * r2), ny * (1 + bend * r2)
+        self.mapx = (ow / 2 + mx * ow / 2).astype("f")
+        self.mapy = (oh / 2 + my * oh / 2).astype("f")
         dx, dy = np.abs(mx), np.abs(my)
         corner = np.hypot(np.maximum(dx - 0.95, 0) / 0.05, np.maximum(dy - 0.92, 0) / 0.08)
         mask = smooth((1.0 - corner) / 0.08) * smooth((1.0 - np.maximum(dx, dy)) / 0.012)
         vig = 1 - 0.42 * smooth(np.hypot(nx * 0.9, ny) - 0.4)
-        glass = 0.03 * smooth(1 - np.hypot((x - W * 0.27) / W, (y - H * 0.15) / H) * 3)
+        glass = 0.03 * smooth(1 - np.hypot((x - ow * 0.27) / ow, (y - oh * 0.15) / oh) * 3)
         self.scan = (0.74 + 0.26 * cos(TAU * y[:, :1] / 3)).astype("f")
-        self.rows = np.arange(H, dtype="f")[:, None]
-        grain = np.random.default_rng(9).random((6, H // 2, W // 2), dtype="f") - 0.5
+        self.rows = np.arange(oh, dtype="f")[:, None]
+        grain = np.random.default_rng(9).random((6, oh // 2, ow // 2), dtype="f") - 0.5
         tintn = np.array((0.5, 0.7, 1.0), "f")
-        self.noise = [(cv2.resize(g, (W, H), interpolation=cv2.INTER_NEAREST) * 0.03 + 0.012)[..., None] * tintn
+        self.noise = [(cv2.resize(g, (ow, oh), interpolation=cv2.INTER_NEAREST) * 0.03 + 0.012)[..., None] * tintn
                       for g in grain]
-        self.mix = np.array([COLORS[k] for k in LAYERS], "f") / (255 * 255)   # lum 0-255 x colour 0-1
+        self.mix = np.array([COLORS[c] for c in LAYERS], "f") / (255 * 255)   # lum 0-255 x colour 0-1
         xx = np.arange(4096, dtype="f")
         self.tone = (255 * (1 - np.exp(-1.6 * xx / 1024))).astype("f")
         self.white = (0.6 * step(1.4, 3.2, xx / 512)).astype("f")
-        self.vm = (vig * mask).astype("f")[..., None]
-        self.add = (255 * glass[..., None] + np.array((2, 3, 6), "f")).astype("f")
+        self.tone_img, self.white_img = self.tone[None, :].copy(), self.white[None, :].copy()
+        self.zmap = np.zeros((oh, ow * 3), np.float32)       # y coordinates for the tone lookup
+        self.ones13 = np.ones((1, 3), np.float32)
+        vm = (vig * mask).astype("f")[..., None]
+        self.vm3 = np.ascontiguousarray(np.repeat(vm, 3, axis=2))
+        self.add3 = np.ascontiguousarray(np.broadcast_to(255 * glass[..., None] + np.array((2, 3, 6), "f"),
+                                                         (oh, ow, 3))).astype("f")
         self.prev = None
 
-    def frame(self, t, fps, n):
+    def _layer(self, img):
+        """Box-downsample one drawn layer to output size; only the non-empty area is converted."""
+        bb = img.getbbox()
+        if bb is None:
+            return None
+        f = img.size[0] // self.ow                            # 2 in both normal and draft mode
+        x0, y0, x1, y1 = bb
+        x0, y0 = x0 // f * f, y0 // f * f                     # keep the f x f blocks aligned
+        x1, y1 = min(-(-x1 // f) * f, img.size[0]), min(-(-y1 // f) * f, img.size[1])
+        if (x1 - x0) * (y1 - y0) > 0.5 * img.size[0] * img.size[1]:
+            return cv2.resize(np.asarray(img), (self.ow, self.oh), interpolation=cv2.INTER_AREA)
+        out = np.zeros((self.oh, self.ow), np.uint8)
+        out[y0 // f:y1 // f, x0 // f:x1 // f] = cv2.resize(np.asarray(img.crop((x0, y0, x1, y1))),
+                                                           ((x1 - x0) // f, (y1 - y0) // f),
+                                                           interpolation=cv2.INTER_AREA)
+        return out
+
+    def _lut(self, lut_img, x, scale, zmap=None):
+        """lut[trunc(clip(x * scale, 0, 4095))], done with cv2.remap (exact, and much faster)."""
+        q = np.multiply(x, np.float32(scale))
+        np.clip(q, 0, 4095, out=q)
+        np.trunc(q, out=q)
+        q2 = q.reshape(q.shape[0], -1)
+        r = cv2.remap(lut_img, q2, self.zmap if zmap is None else zmap, cv2.INTER_NEAREST)
+        return r.reshape(q.shape)
+
+    def frame(self, t, fps, n, warm=False):
+        """Render frame n at time t. warm=True only updates the afterglow history (fast)."""
+        ow, oh, k = self.ow, self.oh, self.k
         u = (t / self.seconds) % 1.0
         w = TAU * u
         pen = self.draw(u)
         fx = getattr(pen, "fx", None) or {}         # optional tube effects set by the draw function
-        lum = np.dstack([cv2.resize(np.asarray(pen.img[k]), (W, H), interpolation=cv2.INTER_AREA)
-                         for k in LAYERS]).reshape(-1, 4).astype("f")
-        em = (lum @ self.mix).reshape(H, W, 3)
+        lum = np.zeros((oh, ow, 4), np.uint8)
+        for i, c in enumerate(LAYERS):
+            a = self._layer(pen.img[c])
+            if a is not None:
+                lum[..., i] = a
+        em = (lum.reshape(-1, 4).astype("f") @ self.mix).reshape(oh, ow, 3)
         decay = 0.5 ** (30 / fps)                     # phosphor afterglow
         if self.prev is not None:
             np.maximum(em, self.prev * decay, out=em)
         self.prev = em
+        if warm:
+            return None
         if fx.get("content", 1.0) != 1.0:
             em = em * fx["content"]
         if fx.get("extra") is not None:
             em = em + fx["extra"]
-        small = cv2.resize(em, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
-        bloom = cv2.addWeighted(cv2.GaussianBlur(small, (0, 0), 1.8), 0.8,
-                                cv2.GaussianBlur(small, (0, 0), 8), 1.0, 0)
-        v = em + cv2.resize(bloom, (W, H), interpolation=cv2.INTER_LINEAR)
-        roll = 1 + 0.07 * exp(-((self.rows - frac(u * 2) * (H + 400) + 200) / 80) ** 2)
+        small = cv2.resize(em, (ow // 2, oh // 2), interpolation=cv2.INTER_AREA)
+        bloom = cv2.addWeighted(cv2.GaussianBlur(small, (0, 0), 1.8 * k), 0.8,
+                                cv2.GaussianBlur(small, (0, 0), 8 * k), 1.0, 0)
+        v = em + cv2.resize(bloom, (ow, oh), interpolation=cv2.INTER_LINEAR)
+        roll = 1 + 0.07 * exp(-((self.rows - frac(u * 2) * (oh + 400 * k) + 200 * k) / (80 * k)) ** 2)
         flick = 1 + 0.025 * sin(23 * w) + 0.015 * sin(57 * w + 1)
         v *= (self.scan * roll * flick * fx.get("gain", 1.0)).astype("f")[..., None]
-        v += self.noise[n % len(self.noise)] * fx.get("power", 1.0)
+        pw = fx.get("power", 1.0)
+        v += self.noise[n % len(self.noise)] if pw == 1.0 else self.noise[n % len(self.noise)] * pw
         mx, my = self.mapx, self.mapy
         sx, sy = fx.get("sx", 1.0), fx.get("sy", 1.0)
         if sx != 1.0 or sy != 1.0:                      # raster shrunk towards the centre
-            mx = W / 2 + (mx - W / 2) / max(sx, 1e-4)
-            my = H / 2 + (my - H / 2) / max(sy, 1e-4)
+            mx = ow / 2 + (mx - ow / 2) / max(sx, 1e-4)
+            my = oh / 2 + (my - oh / 2) / max(sy, 1e-4)
         if fx.get("dx") is not None:                    # per-line horizontal tearing (px)
             mx = mx + fx["dx"][:, None].astype("f")
-        if fx.get("roll"):                              # vertical sync roll (px)
-            my = (my + fx["roll"]) % H
-        out = cv2.remap(v, mx.astype("f"), my.astype("f"), cv2.INTER_LINEAR,
+        if fx.get("roll"):                              # vertical sync roll (full-size px)
+            my = (my + fx["roll"] * k) % oh
+        out = cv2.remap(v, mx.astype("f", copy=False), my.astype("f", copy=False), cv2.INTER_LINEAR,
                         borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         if fx.get("osd") is not None:                   # on-screen display: unaffected by roll / tearing
             osd = fx["osd"].astype("f")
-            half = cv2.resize(osd, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
-            shade = np.clip(cv2.GaussianBlur(half.max(-1), (0, 0), 3.5) * 6, 0, 1)   # dark halo behind the text
-            glow = cv2.GaussianBlur(half, (0, 0), 1.5) * 0.8
-            osd = np.dstack([osd + cv2.resize(glow, (W, H)), cv2.resize(shade, (W, H))])
+            half = cv2.resize(osd, (ow // 2, oh // 2), interpolation=cv2.INTER_AREA)
+            shade = np.clip(cv2.GaussianBlur(half.max(-1), (0, 0), 3.5 * k) * 6, 0, 1)   # dark halo behind the text
+            glow = cv2.GaussianBlur(half, (0, 0), 1.5 * k) * 0.8
+            osd = np.dstack([osd + cv2.resize(glow, (ow, oh)), cv2.resize(shade, (ow, oh))])
             osd = cv2.remap(osd, self.mapx, self.mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
             dark = 0.9 if fx.get("osd_shade", True) else 0.0
             out = out * (1 - dark * osd[..., 3:]) + osd[..., :3]
-        rgb = self.tone[np.clip(out * 1024, 0, 4095).astype(np.uint16)]
-        white = self.white[np.clip(out.sum(-1) * 512, 0, 4095).astype(np.uint16)][..., None]
-        rgb += (255 - rgb) * white
-        rgb *= self.vm
-        rgb += self.add
-        return np.clip(rgb, 0, 255).astype("u1")
+        rgb = self._lut(self.tone_img, out, 1024)
+        # overdriven phosphor turns white: the lookup is zero below index 717, so only the
+        # bounding box of the pixels at or above it needs the blend
+        s = cv2.transform(out, self.ones13).reshape(oh, ow)
+        hot = np.multiply(s, np.float32(512)) >= 717
+        bx, by, bw, bh = cv2.boundingRect(hot.view(np.uint8))
+        if bw and bh:
+            sb = s[by:by + bh, bx:bx + bw]
+            white = self._lut(self.white_img, sb, 512, np.zeros(sb.shape, np.float32))
+            rb = rgb[by:by + bh, bx:bx + bw]
+            rb += (255 - rb) * white[..., None]
+        cv2.multiply(rgb, self.vm3, dst=rgb)
+        cv2.add(rgb, self.add3, dst=rgb)
+        np.minimum(rgb, 255, out=rgb)                   # never negative here, so only the top is clipped
+        return rgb.astype("u1")
 
 
 # ---------------------------------------------------------------- command line
@@ -614,37 +690,57 @@ def run(draw, name, seconds, loop=True):
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--frames", help="render only frames A:B (e.g. 0:150) to a separate file")
     ap.add_argument("--preset", default="veryfast", help="x264 preset (ultrafast = quicker, bigger file)")
+    ap.add_argument("--crf", type=int, default=17, help="x264 quality: lower = better and bigger (default 17)")
+    ap.add_argument("--draft", action="store_true", help="half-size 960x540 output for quick previews")
+    ap.add_argument("--info", action="store_true", help="print the number of frames and exit")
     ap.add_argument("--day", type=int, help=f"mission day shown on the panels (default {WORLD['day']})")
     ap.add_argument("--time", help=f"ship time HH:MM shown on the panels (default {WORLD['time']})")
     args, _ = ap.parse_known_args()                  # scripts may add their own options
+    fps = args.fps
+    if args.info:
+        print(f"frames {round(seconds * fps)} seconds {seconds:g} loop {int(loop)}")
+        return
+    if args.draft:
+        set_draft(True)
     find_fonts()
-    crt, fps, pre = CRT(draw, seconds), args.fps, 6
+    crt = CRT(draw, seconds)
+
+    def warm_up(first):                             # afterglow history before the first frame
+        for j in range(first - WARMUP, first):
+            crt.frame((j if loop else max(j, 0)) / fps, fps, j, warm=True)
 
     if args.at is not None:
         n0 = round(args.at * fps)
-        for k in range(n0 - pre, n0 + 1):
-            img = crt.frame((k if loop else max(k, 0)) / fps, fps, k)
+        warm_up(n0)
         path = args.out or Path("preview.png")
-        Image.fromarray(img).save(path)
+        Image.fromarray(crt.frame(n0 / fps, fps, n0)).save(path)
         print(path)
         return
 
     a, b = 0, round(seconds * fps)
     if args.frames:
         a, b = (int(v) for v in args.frames.split(":"))
-    path = args.out or Path(f"{name}.mp4" if not args.frames else f"{name}_{a:04d}.mp4")
+    tag = "_draft" if args.draft else ""
+    path = args.out or Path(f"{name}{tag}.mp4" if not args.frames else f"{name}{tag}_{a:04d}.mp4")
     if path.exists():
         ap.error(f"{path} exists. Choose another name with --out.")
-    for k in range(a - pre, a):                       # warm up the afterglow
-        crt.frame((k if loop else max(k, 0)) / fps, fps, k)
-    cmd = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+    tmp = path.with_name(f".{path.stem}.partial{path.suffix}")     # renamed when complete
+    warm_up(a)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{crt.ow}x{crt.oh}",
            "-r", str(fps), "-i", "pipe:0", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-           "-crf", "17", "-preset", args.preset, "-movflags", "+faststart", str(path)]
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as video:
-        for n in range(a, b):
-            video.stdin.write(crt.frame(n / fps, fps, n).tobytes())
-            if (n + 1 - a) % fps == 0:
-                print(f"{n + 1 - a}/{b - a}", flush=True)
-    if video.returncode:
-        raise SystemExit("FFmpeg failed")
+           "-crf", str(args.crf), "-preset", args.preset, "-movflags", "+faststart"]
+    if THREADS:
+        cmd += ["-threads", THREADS]
+    try:
+        with subprocess.Popen(cmd + [str(tmp)], stdin=subprocess.PIPE) as video:
+            for n in range(a, b):
+                video.stdin.write(crt.frame(n / fps, fps, n).tobytes())
+                if (n + 1 - a) % fps == 0:
+                    print(f"{n + 1 - a}/{b - a}", flush=True)
+        if video.returncode:
+            raise SystemExit("FFmpeg failed")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     print(path)

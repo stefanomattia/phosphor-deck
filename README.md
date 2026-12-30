@@ -15,6 +15,7 @@ Everything is drawn from code, with no image assets. Wireframes, text and gauges
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Rendering on all cores](#rendering-on-all-cores)
 - [Making a long video](#making-a-long-video)
 - [Mission day and ship time](#mission-day-and-ship-time)
 - [Checking the loops](#checking-the-loops)
@@ -127,12 +128,35 @@ Every script accepts the same options:
 | `--fps N` | Frame rate (default 30) |
 | `--frames A:B` | Render only frames `A` to `B`, e.g. to split a long render |
 | `--preset NAME` | x264 preset; `ultrafast` encodes faster but makes bigger files |
+| `--crf N` | x264 quality, default 17; higher numbers give smaller files (23 is still good) |
+| `--draft` | Half-size 960x540 output for quick previews, about 3x faster; files end in `_draft` |
 | `--day N` | Mission day shown on the panels (default 211) |
 | `--time HH:MM` | Ship time shown on the panels (default 14:27) |
 
-A script refuses to overwrite an existing video. Delete the file or pass another `--out` name.
+A script refuses to overwrite an existing video. Delete the file or pass another `--out` name. A video only appears once it is complete, so stopping a render never leaves a half-written file.
 
-Rendering takes roughly 0.3 to 1 second per frame, so a 10-second loop takes about 2 to 5 minutes, depending on the machine.
+On one CPU core a frame takes roughly 0.3 to 0.5 seconds, so a 10-second loop takes 2 to 3 minutes. To use all cores, see the next section.
+
+## Rendering on all cores
+
+`render_parallel.py` renders one clip on all CPU cores. Put it in front of any render command:
+
+```
+python render_parallel.py thermal.py                                  # writes thermal.mp4
+python render_parallel.py channel_switch.py --from power --to thermal --out sw.mp4
+python render_parallel.py navigation.py --draft                        # quick half-size preview
+python render_parallel.py thermal.py --jobs 4                          # limit to 4 workers
+```
+
+The clip is split into one frame range per worker. Each worker rebuilds the phosphor afterglow from the 12 frames before its range, so the pieces join without a visible seam, and they are then joined without re-encoding. All the script's own options (`--from`, `--to`, `--source`, `--day`, `--time`, `--draft`, `--crf`, ...) pass straight through.
+
+To see the speed-up on your machine:
+
+```
+time python thermal.py --out bench_single.mp4
+time python render_parallel.py thermal.py --out bench_parallel.mp4
+rm bench_*.mp4
+```
 
 ## Making a long video
 
@@ -145,7 +169,7 @@ python make_timeline.py --minutes 40
 | File | Content |
 |---|---|
 | `timeline_40min.csv` | Edit list: start, end, clip, number of repeats, duration and a note for every segment |
-| `render_40min.sh` | Commands that render every clip the plan needs |
+| `render_40min.sh` | Commands that render every clip the plan needs, each on all CPU cores |
 | `timeline_40min_concat.txt` | ffmpeg concat list for a rough cut of the whole timeline |
 
 Render the clips, then make a rough cut to check the result:
@@ -155,7 +179,15 @@ caffeinate -i bash render_40min.sh 2>&1 | tee render.log     # caffeinate keeps 
 ffmpeg -f concat -safe 0 -i timeline_40min_concat.txt -c copy rough_cut_40min.mp4
 ```
 
-The render script skips clips that already exist, so you can stop it and run it again later. If you stop it during a render, delete the half-written clip first: it's the last `render ...` line in `render.log`.
+The render script skips clips that already exist, so you can stop it and run it again later: an interrupted clip is never left half-written. To keep some cores free, set the number of workers: `JOBS=4 bash render_40min.sh`.
+
+For a quick look at a whole plan first, add `--draft`. That gives half-size clips with names ending in `_draft`, kept apart from the final ones:
+
+```
+python make_timeline.py --minutes 40 --draft
+bash render_40min_draft.sh
+ffmpeg -f concat -safe 0 -i timeline_40min_draft_concat.txt -c copy rough_cut_40min_draft.mp4
+```
 
 ### A 5-minute video
 
@@ -167,7 +199,7 @@ caffeinate -i bash render_05min.sh 2>&1 | tee render.log
 ffmpeg -f concat -safe 0 -i timeline_05min_concat.txt -c copy rough_cut_05min.mp4
 ```
 
-That's about 4,600 frames, so the first render takes roughly 25 to 75 minutes. A 5-minute plan uses the same panel clips as the 40-minute one, so once one of them is rendered, the other only needs a few extra transitions.
+That's about 4,600 frames: roughly 30 minutes on a single core, and much less with several cores (the benchmark above shows the speed-up on your machine). A 5-minute plan uses the same panel clips as the 40-minute one, so once one of them is rendered, the other only needs a few extra transitions.
 
 ### Other lengths
 
@@ -210,8 +242,8 @@ Each panel prints `OK` or `FAIL`, with the readouts that jump. Run it after chan
 - **Frames are pure functions of time.** Each panel has a `draw(u)` function, where `u` goes from 0 to 1 over the loop. Nothing is carried from one frame to the next, so any frame can be rendered on its own.
 - **Seamless loops.** All motion uses whole numbers of cycles per loop. Moving flow lines (`flow_phase`) are corrected so the dashes line up at the loop point. Clocks show hours and minutes only, and counters reset at the start of their next event rather than at the loop point. `check_seams.py` tests this.
 - **Four phosphor layers.** Drawing happens in four greyscale layers (blue, green, amber, red) at twice the final resolution, then the layers are mixed into colour.
-- **CRT pipeline (`crtlib.CRT`).** Phosphor afterglow carried from frame to frame, two-scale bloom, scanlines, a rolling refresh bar, flicker, grain, curved glass, vignette and a faint glass reflection. Because the afterglow depends on earlier frames, every render first warms up with six frames from before its start.
-- **Output.** Frames are piped as raw RGB into ffmpeg and encoded as H.264 (`yuv420p`, CRF 17).
+- **CRT pipeline (`crtlib.CRT`).** Phosphor afterglow carried from frame to frame, two-scale bloom, scanlines, a rolling refresh bar, flicker, grain, curved glass, vignette and a faint glass reflection. It takes about 80% of the render time, drawing the other 20%. Because the afterglow depends on earlier frames, every render first warms up with the 12 frames before its start.
+- **Output.** Frames are piped as raw RGB into ffmpeg and encoded as H.264 (`yuv420p`, CRF 17 by default). `render_parallel.py` runs several renders side by side, each limited to one thread, and joins their output.
 
 ## Writing your own panel
 
@@ -268,6 +300,7 @@ phosphor-deck/
 ├── no_signal.py          |
 ├── power_off.py         /
 ├── make_timeline.py     plans a video of any length
+├── render_parallel.py   renders one clip on all CPU cores
 ├── check_seams.py       checks that no readout jumps at the loop point
 ├── docs/images/         screenshots used in this README
 ├── requirements.txt

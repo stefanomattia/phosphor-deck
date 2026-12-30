@@ -3,6 +3,25 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-30
+
+Faster rendering.
+
+### Added
+- `render_parallel.py`: renders one clip on all CPU cores (`--jobs N` to limit). The pieces join without a visible seam; tested against a single render with lossless encoding (same frames, in order, at most a 4-level difference on single pixels).
+- `--draft` on every script: half-size 960x540 output, about 3x faster, for quick previews. `make_timeline.py --draft` writes a matching render script and rough-cut list.
+- `--crf` on every script: H.264 quality (default 17); higher numbers give smaller files.
+- `--info` on every script: prints the number of frames (used by `render_parallel.py`).
+
+### Changed
+- The CRT step is 25-30% faster on one core with pixel-identical output, checked against 1.1.0 on panels, transitions and every screen effect. The work now skips empty parts of each layer, does its lookups with OpenCV, and blends white only where pixels are bright.
+- Render scripts written by `make_timeline.py` render each clip with `render_parallel.py`; set `JOBS` to use fewer cores.
+- Videos are written to a hidden temporary file and renamed when complete, so stopping a render never leaves a half-written clip.
+- The afterglow warm-up before the first frame is 12 frames instead of 6, so split renders join invisibly. The first frames of a render can differ from 1.1.0 by a few levels; all later frames are identical.
+
+### Not done
+- The static layer cache planned for this release: profiling showed drawing is only about 20% of the frame time and the CRT step about 80%, so the effort went into the CRT step instead.
+
 ## [1.1.0] - 2026-12-30
 
 Long-video polish: a looped clip no longer shows anything that betrays the loop.

@@ -13,6 +13,8 @@ env/
 *.webm
 frames/
 renders/
+# pieces left by an interrupted or failed render_parallel.py run
+.*.parts/
 # previews written next to the scripts (python <panel>.py --at N)
 /*.png
 /*.jpg

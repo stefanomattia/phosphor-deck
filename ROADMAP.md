@@ -5,7 +5,7 @@ Planned improvements for Phosphor Deck, in the order they will be done. Each rel
 | Release | Theme | Main result | Size |
 |---|---|---|---|
 | 1.1.0 | Long-video polish | No visible jumps or borrowed labels in long edits | Done |
-| 1.2.0 | Faster rendering | Renders use every CPU core; quick draft previews | Medium |
+| 1.2.0 | Faster rendering | Renders use every CPU core; quick draft previews | Done |
 | 1.3.0 | Variants and longer loops | Long videos stop repeating the same 10 s event | Large |
 | 1.4.0 | Sound | Every clip gets a matching, seamless audio track | Medium |
 | 2.0.0 | Packaging | Installable package, bundled fonts, automatic tests | Large |
@@ -24,16 +24,15 @@ Sizes are rough: small is a session or two, large is several.
   *Done when:* changing the mission day in `WORLD` changes it on every panel.
 - [x] **Original labels in `ship_status.py`.** Replace *L.A.V.*, *SED RATE*, *SECT.*, *FFS-N*, *AUTODECOUNT* and *SYSTEM # 4*, which come from film screenshots.
 
-## 1.2.0 - Faster rendering
+## 1.2.0 - Faster rendering (released)
 
 **Goal:** make extra variants and long videos cheap to render. Comes before 1.3.0 for that reason.
 
-- [ ] **`render_parallel.py`.** Split a clip into one frame range per CPU core with `--frames A:B`, render them at the same time, and join them with `ffmpeg -c copy`. The six-frame afterglow warm-up keeps the joins invisible.
-  *Done when:* the joined clip has the right frame count, shows no seam, and renders at least 3x faster on a 4-core machine.
-- [ ] **Static layer cache.** Draw parts that never change (frames, titles, labels, grid lines) once per panel and reuse them.
-  *Done when:* drawing time per frame drops by at least 20% with identical output.
-- [ ] **`--draft` option.** Render at 960x540 for fast previews while editing.
-- [ ] **Render script uses the parallel renderer.** `make_timeline.py` writes `render_*.sh` with `render_parallel.py` calls.
+- [x] **`render_parallel.py`.** Split a clip into one frame range per CPU core with `--frames A:B`, render them at the same time, and join them with `ffmpeg -c copy`. The afterglow warm-up (now 12 frames) keeps the joins invisible.
+  *Verified:* right frame count, frames in order, no seam (lossless comparison with a single render). The multi-core speed-up couldn't be measured on the single-core test machine; check it with the benchmark in the README.
+- [x] ~~**Static layer cache.**~~ Replaced by a faster CRT step: profiling showed drawing is only about 20% of the frame time. The CRT step is now 25-30% faster on one core, with pixel-identical output.
+- [x] **`--draft` option.** Renders at 960x540, about 3x faster per frame.
+- [x] **Render script uses the parallel renderer.** `make_timeline.py` writes `render_*.sh` with `render_parallel.py` calls, and `--draft` plans for quick rough cuts.
 
 ## 1.3.0 - Variants and longer loops
 

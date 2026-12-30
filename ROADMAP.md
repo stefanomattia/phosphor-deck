@@ -29,7 +29,8 @@ Sizes are rough: small is a session or two, large is several.
 **Goal:** make extra variants and long videos cheap to render. Comes before 1.3.0 for that reason.
 
 - [x] **`render_parallel.py`.** Split a clip into one frame range per CPU core with `--frames A:B`, render them at the same time, and join them with `ffmpeg -c copy`. The afterglow warm-up (now 12 frames) keeps the joins invisible.
-  *Verified:* right frame count, frames in order, no seam (lossless comparison with a single render). The multi-core speed-up couldn't be measured on the single-core test machine; check it with the benchmark in the README.
+  *Verified:* right frame count, frames in order, no seam (lossless comparison with a single render).
+  *Measured* on a 14-core Mac: a 10 s panel renders in 6.6 s with 6 workers, against 19.9 s for a normal render (3.0×). Beyond 6 workers there is no further gain.
 - [x] ~~**Static layer cache.**~~ Replaced by a faster CRT step: profiling showed drawing is only about 20% of the frame time. The CRT step is now 25-30% faster on one core, with pixel-identical output.
 - [x] **`--draft` option.** Renders at 960x540, about 3x faster per frame.
 - [x] **Render script uses the parallel renderer.** `make_timeline.py` writes `render_*.sh` with `render_parallel.py` calls, and `--draft` plans for quick rough cuts.
